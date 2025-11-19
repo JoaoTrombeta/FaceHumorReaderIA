@@ -3,80 +3,152 @@ import numpy as np
 import os
 import requests
 
-# --- CONFIGURAÇÃO DO MODELO DE EMOÇÃO ---
-# Vamos usar um modelo ONNX leve (FER+) que roda direto no OpenCV
+# --- 1. CONFIGURAÇÃO GERAL ---
+PASTA_DATASET = "meu_dataset"
+
+# LISTA DE EMOÇÕES PERSONALIZADAS
+EMOCOES_CUSTOM = ["raiva", "feliz", "triste", "surpresa", "medo", "nojo"]
+
+# Cria automaticamente os dicionários baseados na lista acima
+NOME_PARA_ID = {nome: i for i, nome in enumerate(EMOCOES_CUSTOM)}
+MAPA_LABELS = {i: nome.capitalize() for i, nome in enumerate(EMOCOES_CUSTOM)}
+
+# --- 2. MODELO GENÉRICO (ONNX) ---
 URL_MODELO = "https://github.com/onnx/models/raw/main/validated/vision/body_analysis/emotion_ferplus/model/emotion-ferplus-8.onnx"
 ARQUIVO_MODELO = "emotion-ferplus-8.onnx"
-EMOCOES = ['Neutro', 'Felicidade', 'Surpresa', 'Tristeza', 'Raiva', 'Nojo', 'Medo', 'Desprezo']
+EMOCOES_ONNX = ['Neutro', 'Felicidade', 'Surpresa', 'Tristeza', 'Raiva', 'Nojo', 'Medo', 'Desprezo']
 
-def baixar_modelo():
+def baixar_modelo_onnx():
     if not os.path.exists(ARQUIVO_MODELO):
-        print("Baixando o modelo de IA (apenas na 1ª vez)... aguarde...")
         try:
             r = requests.get(URL_MODELO, allow_redirects=True)
             open(ARQUIVO_MODELO, 'wb').write(r.content)
-            print("Download concluído!")
-        except Exception as e:
-            print(f"Erro ao baixar: {e}")
-            exit()
+        except: pass
 
-# 1. Verifica e carrega o modelo
-baixar_modelo()
+# --- 3. TREINAMENTO COM MELHORIA DE IMAGEM ---
+def treinar_reconhecedor_customizado():
+    print("--- Treinando IA Personalizada ---")
+    faces = []
+    ids = []
+    
+    if not os.path.exists(PASTA_DATASET):
+        print("AVISO: Pasta 'meu_dataset' não existe.")
+        return None
+
+    total_fotos = 0
+
+    for emocao_nome, emocao_id in NOME_PARA_ID.items():
+        pasta_atual = os.path.join(PASTA_DATASET, emocao_nome)
+        
+        if not os.path.exists(pasta_atual):
+            continue
+            
+        arquivos = os.listdir(pasta_atual)
+        count_local = 0
+        for arquivo in arquivos:
+            if arquivo.endswith(".jpg") or arquivo.endswith(".png"):
+                caminho = os.path.join(pasta_atual, arquivo)
+                
+                try:
+                    # 1. Carrega em Cinza
+                    img = cv2.imread(caminho, cv2.IMREAD_GRAYSCALE)
+                    if img is None: continue
+
+                    # 2. Redimensiona
+                    img = cv2.resize(img, (100, 100))
+                    
+                    # 3. TRUQUE: Equalização de Histograma
+                    img = cv2.equalizeHist(img)
+                    
+                    faces.append(img)
+                    ids.append(emocao_id)
+                    count_local += 1
+                except:
+                    pass
+        
+        if count_local > 0:
+            print(f"  > {emocao_nome.upper()}: {count_local} fotos carregadas.")
+            total_fotos += count_local
+
+    if total_fotos > 0:
+        lbph = cv2.face.LBPHFaceRecognizer_create()
+        lbph.setRadius(1) 
+        lbph.setNeighbors(8)
+        lbph.train(faces, np.array(ids))
+        print("--- TREINAMENTO CONCLUÍDO! ---")
+        return lbph
+    else:
+        print("Nenhuma foto encontrada nas pastas.")
+        return None
+
+# --- INICIALIZAÇÃO ---
+baixar_modelo_onnx()
 net = cv2.dnn.readNetFromONNX(ARQUIVO_MODELO)
+face_cascade = cv2.CascadeClassifier('haarcascade_frontalface_default.xml')
 
-# 2. Carrega o detector de rostos (leve)
-face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+reconhecedor_custom = treinar_reconhecedor_customizado()
 
-# 3. Inicia a webcam
-cap = cv2.VideoCapture(0)
+# Mantive o índice 1 pois você disse que era o que funcionava
+cap = cv2.VideoCapture(1, cv2.CAP_DSHOW) 
 
-# Função auxiliar para processar a emoção
-def analisar_emocao(rosto_img, net):
+def analisar_onnx(rosto_img, net):
     try:
-        # Prepara a imagem para o formato que a IA entende (64x64, escala de cinza)
         blob = cv2.dnn.blobFromImage(rosto_img, 1.0, (64, 64), (0, 0, 0), swapRB=False, crop=False)
         net.setInput(blob)
-        preds = net.forward()[0] # Pega as probabilidades
-        
-        # Aplica softmax simples para normalizar (opcional, mas ajuda na lógica)
-        preds = np.exp(preds) / np.sum(np.exp(preds))
-        
-        # Pega o índice da maior probabilidade
+        preds = net.forward()[0]
         indice = np.argmax(preds)
-        return EMOCOES[indice], preds[indice]
-    except:
-        return "Erro", 0
+        return EMOCOES_ONNX[indice]
+    except: return ""
 
-print("Iniciando Detector de Emoções Leve...")
+print("\nRodando... (Q para sair)")
 
 while True:
     ret, frame = cap.read()
     if not ret: break
 
-    # Converte para cinza (necessário para detecção e para o modelo de emoção)
-    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    # --- CORREÇÃO PRINCIPAL AQUI ---
+    # Espelha a imagem para ficar igual ao Coletor de Teclado
+    frame = cv2.flip(frame, 1) 
+    # -------------------------------
 
-    # Detecta rostos
-    faces = face_cascade.detectMultiScale(gray, 1.1, 5, minSize=(30, 30))
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    faces = face_cascade.detectMultiScale(gray, 1.1, 5, minSize=(60, 60))
 
     for (x, y, w, h) in faces:
-        # Desenha o quadrado
         cv2.rectangle(frame, (x, y), (x+w, y+h), (0, 255, 0), 2)
         
-        # Recorta APENAS a área do rosto para enviar para a IA
-        rosto_recorte = gray[y:y+h, x:x+w]
+        rosto_gray = gray[y:y+h, x:x+w]
         
-        # Analisa a emoção desse recorte
-        humor, confianca = analisar_emocao(rosto_recorte, net)
+        # Resultado Padrão (Genérico)
+        resultado_texto = analisar_onnx(rosto_gray, net)
+        cor_texto = (0, 255, 0) # Verde
 
-        # Escreve na tela
-        texto = f"{humor}"
-        cv2.putText(frame, texto, (x, y-10), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 0), 2)
+        # Verificação Customizada
+        if reconhecedor_custom is not None:
+            # Aplica as MESMAS transformações do treino
+            rosto_processado = cv2.resize(rosto_gray, (100, 100))
+            rosto_processado = cv2.equalizeHist(rosto_processado) 
+            
+            try:
+                id_predito, confianca = reconhecedor_custom.predict(rosto_processado)
+                
+                # < 70 é uma boa margem. Se quiser ser mais rigoroso, diminua para 60 ou 50.
+                if confianca < 70: 
+                    nome_custom = MAPA_LABELS.get(id_predito, "Desconhecido")
+                    resultado_texto = f"VOCE: {nome_custom}"
+                    
+                    if nome_custom == "Raiva": cor_texto = (0, 0, 255) 
+                    elif nome_custom == "Feliz": cor_texto = (0, 255, 255)
+                    elif nome_custom == "Triste": cor_texto = (255, 0, 0)
+                    else: cor_texto = (255, 100, 0)
+                    
+                    resultado_texto += f" ({int(confianca)})"
+            except: pass
 
-    cv2.imshow('Detector de Emoções (Sem TensorFlow)', frame)
+        cv2.putText(frame, resultado_texto, (x, y-10), cv2.FONT_HERSHEY_SIMPLEX, 0.8, cor_texto, 2)
 
-    if cv2.waitKey(1) & 0xFF == ord('q'):
-        break
+    cv2.imshow('Detector Avancado', frame)
+    if cv2.waitKey(1) & 0xFF == ord('q'): break
 
 cap.release()
 cv2.destroyAllWindows()
