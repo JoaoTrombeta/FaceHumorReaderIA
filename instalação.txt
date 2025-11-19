@@ -1,0 +1,8 @@
+pip install deepface opencv-python tf-keras
+
+
+rodar
+
+leve = python face_leve.py
+
+normal = python FaceIA.py
