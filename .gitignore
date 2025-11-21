@@ -3,3 +3,15 @@ meu_dataset/feliz/*
 
 meu_dataset/raiva/*
 !meu_dataset/raiva/.gitkeep
+
+meu_dataset/medo/*
+!meu_dataset/medo/.gitkeep
+
+meu_dataset/nojo/*
+!meu_dataset/nojo/.gitkeep
+
+meu_dataset/surpresa/*
+!meu_dataset/surpresa/.gitkeep
+
+meu_dataset/triste/*
+!meu_dataset/triste/.gitkeep
